@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import Sidebar from "../components/Sidebar";
 import RecordForm from "../components/RecordForm";
@@ -12,51 +12,94 @@ export default function DashboardPage({ user, onSignOut }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
+  const activeRef = useRef(active);
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   useEffect(() => {
     api.modules().then((result) => setModules(result)).catch((err) => setMessage(err.message));
   }, []);
 
-  async function loadRecords() {
+  const loadRecords = useCallback(async (targetModule = activeRef.current) => {
+    if (!targetModule) return;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const requestId = ++requestIdRef.current;
+    const isStale = () =>
+      controller.signal.aborted ||
+      requestId !== requestIdRef.current ||
+      activeRef.current !== targetModule;
+
     setBusy(true);
     setMessage("");
     try {
-      const result = await api.list(active);
+      const result = await api.list(targetModule, { signal: controller.signal });
+      if (isStale()) return;
       setRecords(result.items || []);
     } catch (error) {
+      if (error.name === "AbortError" || isStale()) return;
       setRecords([]);
       setMessage(error.message);
     } finally {
-      setBusy(false);
+      if (!isStale()) {
+        setBusy(false);
+      }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
     if (!active) return;
+    activeRef.current = active;
     setForm({});
-    loadRecords();
-  }, [active]);
+    setRecords([]);
+    loadRecords(active);
+
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, [active, loadRecords]);
 
   async function saveRecord(event) {
     event.preventDefault();
+    const targetModule = active;
     setMessage("");
     try {
-      await api.create(active, form);
+      await api.create(targetModule, form);
+      if (activeRef.current !== targetModule) return;
       setForm({});
       setMessage("Record saved successfully.");
-      await loadRecords();
+      await loadRecords(targetModule);
     } catch (error) {
+      if (activeRef.current !== targetModule) return;
       setMessage(error.message);
     }
   }
 
   async function removeRecord(id) {
     if (!window.confirm("Are you sure you want to delete this record?")) return;
+    const targetModule = active;
     try {
-      await api.remove(active, id);
+      await api.remove(targetModule, id);
+      if (activeRef.current !== targetModule) return;
       setMessage("Record deleted.");
-      await loadRecords();
+      await loadRecords(targetModule);
     } catch (error) {
+      if (activeRef.current !== targetModule) return;
       setMessage(error.message);
     }
   }
@@ -105,7 +148,7 @@ export default function DashboardPage({ user, onSignOut }) {
           records={filteredRecords}
           search={search}
           onSearchChange={setSearch}
-          onRefresh={loadRecords}
+          onRefresh={() => loadRecords(active)}
           busy={busy}
           userRole={user.role}
           onDelete={removeRecord}

@@ -20,7 +20,7 @@ export const api = {
   login: (payload) => request("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
   me: () => request("/auth/me"),
   modules: () => request("/modules"),
-  list: (module) => request(`/modules/${module}`),
+  list: (module, options = {}) => request(`/modules/${module}`, options),
   create: (module, data) => request(`/modules/${module}`, { method: "POST", body: JSON.stringify(data) }),
   remove: (module, id) => request(`/modules/${module}/${id}`, { method: "DELETE" })
 };
